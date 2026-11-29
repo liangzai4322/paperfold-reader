@@ -11,17 +11,6 @@ export class CloudError extends Error {
   }
 }
 
-export function cloudAddress(value) {
-  try {
-    const address = new URL(value.trim());
-    if (address.protocol === "https:" && !address.username && !address.password && !address.search && !address.hash
-        && ["/", "/paperfold-api", "/paperfold-api/"].includes(address.pathname)) return address.origin;
-  } catch {
-    // The UI reports an invalid or incomplete address.
-  }
-  return "";
-}
-
 function validBook(book, publicShelf) {
   if (!book || typeof book.id !== "string" || !idPattern.test(book.id) || typeof book.title !== "string" || !formats.has(book.format)) return false;
   const numbers = publicShelf ? [book.bytes, book.createdAt] : [book.bytes, book.createdAt, book.offset, book.progressAt];

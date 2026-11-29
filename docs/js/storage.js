@@ -114,6 +114,7 @@ export function createBookStorage(indexedDB) {
       progressAt: useRemote ? remote.progressAt : local.progressAt,
       cached, pendingUpload: false, pendingProgress: !useRemote && local.pendingProgress,
       published: Boolean(remote.published), archived: Boolean(remote.archived),
+      localArchived: Boolean(local?.localArchived),
     }, shelfKey(remote.id));
   }
 
@@ -141,6 +142,15 @@ export function createBookStorage(indexedDB) {
       return transact("readonly", (store, finish) => {
         const keys = store.getAllKeys(IDBKeyRange.bound(publicBodyPrefix, publicBodyPrefix + "\uffff"));
         keys.onsuccess = () => finish(keys.result.map((key) => key.slice(publicBodyPrefix.length)));
+      });
+    },
+    setLocalArchived(id, archived) {
+      return transact("readwrite", (store) => {
+        const request = store.get(shelfKey(id));
+        request.onsuccess = () => {
+          const record = request.result;
+          if (record && !record.published) store.put({ ...record, localArchived: archived }, shelfKey(id));
+        };
       });
     },
     savePosition(id, position) {

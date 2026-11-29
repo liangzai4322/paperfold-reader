@@ -1,8 +1,8 @@
 import { createPager, normalizeText } from "./pagination.js";
 import { bindPageTurn } from "./page-turn.js?v=4";
-import { createBookStorage } from "./storage.js?v=7";
+import { createBookStorage } from "./storage.js?v=8";
 import { readingText, titleFrom } from "./markdown.js?v=7";
-import { AUTO_DOWNLOAD_BYTES, cloudAddress, createCloudClient, syncLibrary } from "./cloud.js?v=8";
+import { AUTO_DOWNLOAD_BYTES, createCloudClient, syncLibrary } from "./cloud.js?v=9";
 
 const byId = (id) => document.getElementById(id);
 const entry = byId("entry");
@@ -20,7 +20,6 @@ const archiveToggle = byId("archive-toggle");
 const publishBook = byId("publish-book");
 const entryNote = byId("entry-note");
 const cloudDialog = byId("cloud-dialog");
-const cloudServer = byId("cloud-server");
 const cloudKey = byId("cloud-key");
 const cloudStatus = byId("cloud-status");
 const cloudConnect = byId("cloud-connect");
@@ -74,6 +73,10 @@ let publicCatalog = [];
 let publicDownloads = new Set();
 let publicRequest = 0;
 let showingArchive = false;
+let openActionsBook;
+let shelfSwipe;
+let shelfRenderPending = false;
+let suppressBookClick = false;
 const downloads = new Map();
 let cloud;
 let syncJob;
@@ -123,48 +126,114 @@ function setShelfVisible(show) {
   byId("cancel-import").hidden = !hasShelf();
 }
 
-function renderShelf() {
-  const visitor = publicClient && !cloud;
-  const books = new Map();
-  for (const book of catalog) {
-    if (Boolean(book.archived) === showingArchive && !(visitor && book.published)) books.set(book.id, book);
+function isArchived(book) {
+  return Boolean(book.published ? book.archived : book.localArchived);
+}
+
+const shelfActionLabels = { archive: "归档", restore: "恢复到书架", publish: "公开上架" };
+
+function shelfActions(book) {
+  if (book.visitorEntry || (book.published && !managesPublicShelf())) return [];
+  if (isArchived(book)) return ["restore"];
+  return !book.published && managesPublicShelf() && !book.pendingUpload ? ["archive", "publish"] : ["archive"];
+}
+
+function showActionRow(row) {
+  const open = bookList.querySelector(".book-actions:not([hidden])");
+  if (open) {
+    open.hidden = true;
+    open.nextElementSibling.querySelector("[data-book-options]").setAttribute("aria-expanded", "false");
   }
-  if (visitor) {
-    for (const book of publicCatalog) books.set(book.id, { ...book, cached: publicDownloads.has(book.id) });
+  openActionsBook = row?.dataset.shelfRow;
+  if (row) {
+    row.querySelector(".book-actions").hidden = false;
+    row.querySelector("[data-book-options]").setAttribute("aria-expanded", "true");
   }
-  const items = [...books.values()].sort((first, second) => second.createdAt - first.createdAt).map((book) => {
-    const row = document.createElement("li");
-    const open = document.createElement("button");
-    open.className = "book-open";
-    open.type = "button";
-    open.dataset.bookId = book.id;
-    const name = document.createElement("span");
-    name.className = "book-name";
-    name.textContent = book.title;
-    const progress = document.createElement("span");
-    progress.className = "book-progress";
-    if (book.pendingPublication && cloud) progress.textContent = "待公开";
-    else if (book.pendingUpload && cloud) progress.textContent = "待同步";
-    else if (!book.cached && book.bytes > AUTO_DOWNLOAD_BYTES) progress.textContent = "下载并阅读";
-    else if (book.offset) progress.textContent = "读过";
-    open.append(name, progress);
-    row.append(open);
-    if (managesPublicShelf() && !book.pendingUpload) {
+}
+
+function bookRow(book) {
+  const row = document.createElement("li");
+  row.dataset.shelfRow = book.id;
+  const face = document.createElement("div");
+  face.className = "book-face";
+  const open = document.createElement("button");
+  open.className = "book-open";
+  open.type = "button";
+  open.dataset.bookId = book.id;
+  const name = document.createElement("span");
+  name.className = "book-name";
+  name.textContent = book.title;
+  const progress = document.createElement("span");
+  progress.className = "book-progress";
+  if (book.pendingPublication && cloud) progress.textContent = "待公开";
+  else if (book.pendingUpload && cloud) progress.textContent = "待同步";
+  else if (!book.cached && book.bytes > AUTO_DOWNLOAD_BYTES) progress.textContent = "下载并阅读";
+  else if (book.offset) progress.textContent = "读过";
+  open.append(name, progress);
+  face.append(open);
+
+  const actions = shelfActions(book);
+  if (actions.length) {
+    const tray = document.createElement("div");
+    tray.className = "book-actions";
+    tray.id = "book-actions-" + book.id;
+    tray.hidden = openActionsBook !== book.id;
+    for (const name of actions) {
       const action = document.createElement("button");
       action.className = "quiet book-action";
       action.type = "button";
-      action.dataset.shelfBook = book.id;
-      action.dataset.shelfAction = !book.published ? "publish" : book.archived ? "restore" : "archive";
-      action.textContent = { publish: "公开上架", restore: "恢复到书架", archive: "归档" }[action.dataset.shelfAction];
+      action.dataset.shelfAction = name;
+      action.textContent = shelfActionLabels[name];
       action.setAttribute("aria-label", action.textContent + "《" + book.title + "》");
-      row.append(action);
+      tray.append(action);
     }
-    return row;
-  });
+    const more = document.createElement("button");
+    more.className = "quiet book-options";
+    more.type = "button";
+    more.dataset.bookOptions = "";
+    more.textContent = "⋯";
+    more.setAttribute("aria-label", "《" + book.title + "》的操作");
+    more.setAttribute("aria-controls", tray.id);
+    more.setAttribute("aria-expanded", String(!tray.hidden));
+    face.append(more);
+    row.append(tray);
+  }
+  row.append(face);
+  return row;
+}
+
+function renderShelf() {
+  if (shelfSwipe) {
+    shelfRenderPending = true;
+    return;
+  }
+  shelfRenderPending = false;
+  const visitor = publicClient && !cloud;
+  const books = new Map();
+  for (const book of catalog) {
+    if (isArchived(book) === showingArchive && !(visitor && book.published)) books.set(book.id, book);
+  }
+  if (visitor) {
+    for (const book of publicCatalog) {
+      books.set(book.id, { ...book, cached: publicDownloads.has(book.id), visitorEntry: true });
+    }
+  }
+  const focused = document.activeElement;
+  const focusedRow = focused?.closest("[data-shelf-row]");
+  const items = [...books.values()].sort((first, second) => second.createdAt - first.createdAt).map(bookRow);
   bookList.replaceChildren(...items);
+  if (focusedRow) {
+    const row = items.find((item) => item.dataset.shelfRow === focusedRow.dataset.shelfRow);
+    const action = focused.dataset.shelfAction;
+    const selector = action ? '[data-shelf-action="' + action + '"]'
+      : focused.hasAttribute("data-book-options") ? "[data-book-options]" : "[data-book-id]";
+    const replacement = row?.querySelector(selector);
+    if (replacement && !replacement.closest("[hidden]")) replacement.focus({ preventScroll: true });
+  }
+  if (!bookList.querySelector(".book-actions:not([hidden])")) openActionsBook = undefined;
   shelfTitle.textContent = showingArchive ? "归档" : "书架";
   archiveToggle.textContent = showingArchive ? "回书架" : "归档";
-  archiveToggle.hidden = !(visitor || managesPublicShelf());
+  archiveToggle.hidden = !hasShelf();
   publishBook.hidden = !managesPublicShelf();
   shelfEmpty.textContent = showingArchive ? "归档里还没有书。" : "书架上还没有书。";
   shelfEmpty.hidden = items.length > 0;
@@ -251,7 +320,7 @@ function status(message) {
 function syncError(error) {
   if (error.code === "invalid_pairing_pin") return "配对码不正确。";
   if (error.code === "pairing_rate_limited") return "配对尝试过多，请稍后再试。";
-  if (error.code === "pairing_disabled" || error.code === "not_found") return "请检查服务器地址和版本。";
+  if (error.code === "pairing_disabled" || error.code === "not_found") return "书架服务暂时无法连接。";
   return [401, 403].includes(error.status)
     ? "同步密钥或访问权限不正确。"
     : "暂时无法同步。恢复连接后会重试。";
@@ -261,7 +330,7 @@ async function syncNow() {
   if (!cloud || syncJob) return syncJob;
   const client = createCloudClient(cloud);
   syncJob = (async () => {
-    status("正在同步…");
+    cloudStatus.textContent = "正在同步…";
     try {
       const pull = Date.now() >= nextPullAt;
       const deferred = await syncLibrary(storage, client, { pull });
@@ -271,11 +340,15 @@ async function syncNow() {
         if (pull) {
           const connection = cloud;
           const archived = showingArchive;
-          const books = catalog.filter((book) => Boolean(book.archived) === archived);
+          const books = catalog.filter((book) => isArchived(book) === archived);
           cacheSmallBooks(books, client, false, () => cloud === connection && showingArchive === archived).catch(storageFailed);
         }
       }
-      status(deferred ? "部分文章等待同步，请检查文章大小或上传状态。" : "云端已同步");
+      if (deferred) status("部分文章等待同步，请检查文章大小或上传状态。");
+      else {
+        cloudStatus.textContent = "云端已同步";
+        entryNote.textContent = "";
+      }
     } catch (error) {
       status(syncError(error));
     } finally {
@@ -648,50 +721,96 @@ byId("new-book").addEventListener("click", () => {
 });
 byId("cancel-import").addEventListener("click", () => setShelfVisible(true));
 archiveToggle.addEventListener("click", () => {
+  showActionRow(null);
   showingArchive = !showingArchive;
   publicCatalog = [];
   renderShelf();
   refreshCloud();
 });
+bookList.addEventListener("pointerdown", (event) => {
+  if (!event.isPrimary || event.button !== 0) return;
+  suppressBookClick = false;
+  const row = event.target.closest("[data-book-id]")?.closest("[data-shelf-row]");
+  shelfSwipe = row?.querySelector(".book-actions")
+    ? { row, id: event.pointerId, x: event.clientX, y: event.clientY }
+    : undefined;
+});
+
+function finishShelfSwipe(event) {
+  if (shelfSwipe?.id !== event.pointerId) return;
+  const { row, x, y } = shelfSwipe;
+  shelfSwipe = undefined;
+  if (shelfRenderPending) requestAnimationFrame(renderShelf);
+  const dx = event.clientX - x;
+  const dy = event.clientY - y;
+  if (event.type !== "pointerup" || !row.isConnected || Math.abs(dx) < 45
+      || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+  suppressBookClick = true;
+  showActionRow(dx > 0 ? row : null);
+}
+
+window.addEventListener("pointerup", finishShelfSwipe);
+window.addEventListener("pointercancel", finishShelfSwipe);
+
+bookList.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !openActionsBook) return;
+  const toggle = bookList.querySelector('[data-book-options][aria-expanded="true"]');
+  showActionRow(null);
+  toggle?.focus();
+});
+
 bookList.addEventListener("click", async (event) => {
-  const button = event.target.closest("[data-book-id], [data-shelf-action]");
-  if (!button) return;
-  if (button.dataset.bookId) {
-    readBook(button.dataset.bookId);
+  if (suppressBookClick && event.detail > 0) {
+    suppressBookClick = false;
     return;
   }
-  if (!managesPublicShelf()) return;
-  button.disabled = true;
+  const button = event.target.closest("[data-book-id], [data-book-options], [data-shelf-action]");
+  if (!button) return;
+  const row = button.closest("[data-shelf-row]");
+  const id = row.dataset.shelfRow;
+  if (button.hasAttribute("data-book-options")) {
+    showActionRow(openActionsBook === id ? null : row);
+    if (openActionsBook === id) row.querySelector("[data-shelf-action]").focus({ preventScroll: true });
+    return;
+  }
+  if (button.hasAttribute("data-book-id")) {
+    showActionRow(null);
+    readBook(id);
+    return;
+  }
   const action = button.dataset.shelfAction;
+  const book = catalog.find((book) => book.id === id);
+  if (!book) return;
+  const cloudAction = action === "publish" || book.published;
+  if (cloudAction && !managesPublicShelf()) return;
+  button.disabled = true;
   try {
     if (action === "publish" && !window.confirm("这本书的标题和正文将公开。确定上架？")) return;
-    const book = await createCloudClient(cloud).shelfAction(button.dataset.shelfBook, action);
-    await storage.mergeRemote([book]);
+    if (cloudAction) {
+      const changed = await createCloudClient(cloud).shelfAction(id, action);
+      await storage.mergeRemote([changed]);
+    } else {
+      await storage.setLocalArchived(id, action === "archive");
+    }
+    showActionRow(null);
     await refreshShelf();
   } catch (error) {
-    status(syncError(error));
+    if (cloudAction) status(syncError(error));
+    else storageFailed();
   } finally {
     button.disabled = false;
   }
 });
 
 byId("cloud-toggle").addEventListener("click", () => {
-  cloudServer.value = cloud?.url || (publicClient ? officialCloudUrl : "");
   cloudKey.value = "";
   cloudDisconnect.hidden = !cloud;
   cloudDialog.showModal();
 });
 byId("cloud-close").addEventListener("click", () => cloudDialog.close());
-cloudServer.addEventListener("input", () => cloudServer.setCustomValidity(""));
 cloudKey.addEventListener("input", () => cloudKey.setCustomValidity(""));
 byId("cloud-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const url = cloudAddress(cloudServer.value);
-  if (!url) {
-    cloudServer.setCustomValidity("请填写 HTTPS 服务器地址。");
-    cloudServer.reportValidity();
-    return;
-  }
   const value = cloudKey.value.trim();
   const pairing = /^[0-9]{6}$/.test(value);
   if (!pairing && value.length < 32) {
@@ -702,7 +821,9 @@ byId("cloud-form").addEventListener("submit", async (event) => {
   cloudConnect.disabled = cloudDisconnect.disabled = true;
   try {
     if (syncJob) await syncJob;
-    const candidate = { url, token: pairing ? await createCloudClient({ url }).pair(value) : value };
+    const url = officialCloudUrl;
+    const token = pairing ? await createCloudClient({ url }).pair(value) : value;
+    const candidate = { url, token };
     await createCloudClient(candidate).list();
     await storage.saveCloud(candidate);
     cloud = candidate;
@@ -820,7 +941,7 @@ document.fonts?.addEventListener("loadingdone", () => {
 });
 
 if (location.origin === "https://appassets.androidplatform.net") {
-  for (const updateLink of document.querySelectorAll("[data-native-update]")) updateLink.hidden = false;
+  document.querySelector("[data-native-update]").hidden = false;
 }
 
 boot.then(async ([record, storedAppearance, connection, mode]) => {

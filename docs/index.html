@@ -8,8 +8,8 @@
   <title>纸间</title>
   <link rel="icon" href="./icon.png" type="image/png">
   <link rel="apple-touch-icon" href="./icon.png">
-  <link rel="stylesheet" href="./styles.css?v=9">
-  <script type="module" src="./js/app.js?v=9"></script>
+  <link rel="stylesheet" href="./styles.css?v=10">
+  <script type="module" src="./js/app.js?v=10"></script>
 </head>
 <body>
   <main id="entry" class="entry">
@@ -57,7 +57,7 @@
         </div>
       </form>
     </div>
-    <p id="entry-note" class="entry-note" role="status">文章和进度保存在本机。</p>
+    <p id="entry-note" class="entry-note" role="status"></p>
   </main>
 
   <dialog id="cloud-dialog" class="cloud-dialog" aria-labelledby="cloud-title">
@@ -66,8 +66,6 @@
         <h2 id="cloud-title">管理书架</h2>
         <button class="quiet" id="cloud-close" type="button">关闭</button>
       </header>
-      <label for="cloud-server">服务器地址</label>
-      <input id="cloud-server" type="url" required inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://…">
       <label for="cloud-key">配对码或同步密钥</label>
       <input id="cloud-key" type="password" required minlength="6" maxlength="256" autocomplete="off">
       <p class="cloud-status" id="cloud-status" role="status"></p>
@@ -97,7 +95,6 @@
         <button class="quiet edit-link" id="back" type="button"><span aria-hidden="true">‹</span> 书架</button>
         <h1 id="book-title" class="book-title"></h1>
         <div class="reader-actions">
-          <a class="quiet update-link" href="./native/update" data-native-update hidden>检查更新</a>
           <button class="quiet" id="contents-toggle" type="button" aria-haspopup="dialog" aria-controls="contents" hidden>目录</button>
           <button class="quiet" id="fullscreen" type="button">全屏</button>
         </div>
