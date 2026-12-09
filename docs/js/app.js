@@ -266,11 +266,13 @@ function downloadBook(client, id, isPublic) {
 
 async function cacheSmallBooks(books, client, isPublic, current) {
   let downloaded = false;
+  let remainingBytes = AUTO_DOWNLOAD_BYTES;
   for (const book of books) {
-    if (document.hidden || !current()) break;
-    if (book.bytes > AUTO_DOWNLOAD_BYTES || (isPublic ? publicDownloads.has(book.id) : book.cached)) continue;
+    if (document.hidden || entry.hidden || !current()) break;
+    if (book.bytes > remainingBytes || (isPublic ? publicDownloads.has(book.id) : book.cached)) continue;
     try {
       await downloadBook(client, book.id, isPublic);
+      remainingBytes -= book.bytes;
       downloaded = true;
     } catch {
       break;

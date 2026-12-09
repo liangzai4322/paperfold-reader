@@ -170,7 +170,10 @@ class SyncTests(unittest.TestCase):
         active = PUBLIC_BOOKS
         archived = PUBLIC_BOOKS + "?archived=1"
         with running_server(self.path, public_shelf=True) as base:
-            body = {"text": "A book for the shelf"}
+            private = request(base, method="POST", token=IMPORT, data={"text": "Private note"})
+            self.assertEqual(private[0], 201)
+            self.assertEqual(request(base, PUBLIC_BOOKS + "/" + private[1]["id"], token=None)[0], 404)
+            body = {"text": "A book for the shelf", "publish": True}
             self.assertEqual(request(base, method="POST", token=None, data=body)[0], 401)
             with patch(clock, return_value=upload_time):
                 code, book, _ = request(base, method="POST", token=IMPORT, data=body)

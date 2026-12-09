@@ -42,7 +42,7 @@ curl --fail-with-body "$PAPERFOLD_URL/paperfold-api/v1/books" \
 
 ## 公开书架
 
-在环境文件中设置 `PAPERFOLD_PUBLIC_SHELF=1` 并重启服务来启用公开书架。已同步的旧书默认是私有的，所有者可选择「公开上架」。启用后，AI 接口新提交的文章默认公开。保留的旧幂等键重试会返回原文章与原公开状态。
+在环境文件中设置 `PAPERFOLD_PUBLIC_SHELF=1` 并重启服务来启用公开书架。已同步的旧书默认是私有的，所有者可选择「公开上架」。启用后，AI 新文默认私有。公开发布方须在请求体显式传入 `"publish": true`。保留的旧幂等键重试会返回原文章与原公开状态。
 
 匿名接口 `GET /paperfold-api/v1/public/books` 返回公开书籍的书名、格式、正文大小和归档状态。用 `?archived=1` 浏览归档，用 `after` 继续分页。正文可从 `GET /paperfold-api/v1/public/books/{id}` 按需读取。访客返回值没有个人阅读位置和进度时间。
 

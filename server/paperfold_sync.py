@@ -315,7 +315,13 @@ class SyncRequest(BaseHTTPRequestHandler):
                 if key and (len(key) > 160 or not key.isascii()):
                     raise ApiError(400, "invalid_idempotency_key")
                 book_id = str(uuid5(NAMESPACE_URL, "paperfold-import:" + key) if key else uuid4())
-                status, book = self.put_book(book_id, self.body(), publish=self.server.public_shelf)
+                data = self.body()
+                publish = data.get("publish", False)
+                if type(publish) is not bool:
+                    raise ApiError(400, "invalid_publication")
+                if publish and not self.server.public_shelf:
+                    raise ApiError(409, "public_shelf_disabled")
+                status, book = self.put_book(book_id, data, publish=publish)
                 return status, {"id": book["id"], "title": book["title"]}
         if path.startswith(BOOKS + "/"):
             self.require_token(False)
