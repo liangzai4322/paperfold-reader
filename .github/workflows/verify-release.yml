@@ -1,0 +1,23 @@
+name: Verify published reader
+on:
+  workflow_run:
+    workflows: ["pages build and deployment"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Verify published APK and bundled reader
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .versionName docs/android-update.json)
+          gh release download "android-v$version" -p "Paperfold-$version-android.apk" -O "$RUNNER_TEMP/reader.apk"
+          python3 tools/verify-release.py "$RUNNER_TEMP/reader.apk"
