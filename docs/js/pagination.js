@@ -79,13 +79,16 @@ export function createPager(text, fits) {
       return byStart.get(anchor) ?? cut(anchor, 1);
     },
     adjacent(page, direction) {
+      let neighbor;
       if (direction === 1 && page.end < text.length) {
-        return byStart.get(page.end) ?? cut(page.end, 1);
+        neighbor = byStart.get(page.end) ?? cut(page.end, 1);
+      } else if (direction === -1 && page.start > 0) {
+        neighbor = byEnd.get(page.start) ?? cut(page.start, -1);
+      } else {
+        return null;
       }
-      if (direction === -1 && page.start > 0) {
-        return byEnd.get(page.start) ?? cut(page.start, -1);
-      }
-      return null;
+      if (page.index !== undefined) neighbor.index = page.index + direction;
+      return neighbor;
     },
   };
 }

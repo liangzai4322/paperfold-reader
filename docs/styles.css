@@ -427,6 +427,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 
 .reader {
   --reading-size: 18px;
+  --folio-height: 26px;
   --page-x: clamp(21px, 5vw, 48px);
   --page-y: clamp(21px, 4.1vh, 43px);
   --reader-top: max(9px, env(safe-area-inset-top));
@@ -452,7 +453,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .reader.is-fullscreen {
   --page-top: max(var(--page-y), calc(env(safe-area-inset-top) + 12px));
   --page-right: max(var(--page-x), calc(50% - 288px), calc(env(safe-area-inset-right) + 12px));
-  --page-bottom: max(var(--page-y), calc(env(safe-area-inset-bottom) + 12px));
+  --folio-inset: env(safe-area-inset-bottom);
   --page-left: max(var(--page-x), calc(50% - 288px), calc(env(safe-area-inset-left) + 12px));
   width: 100%;
   padding: 0;
@@ -546,7 +547,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 .page-copy {
   position: absolute;
   inset: var(--page-top, var(--page-y)) var(--page-right, var(--page-x))
-    var(--page-bottom, var(--page-y)) var(--page-left, var(--page-x));
+    max(var(--page-y), calc(var(--folio-height) + var(--folio-inset, 0px))) var(--page-left, var(--page-x));
   overflow: hidden;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -569,6 +570,18 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   -webkit-user-select: none;
   user-select: none;
 }
+#page-number {
+  position: absolute;
+  right: var(--page-right, var(--page-x));
+  bottom: var(--folio-inset, 0px);
+  line-height: var(--folio-height);
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
+}
+
 .measure { visibility: hidden; pointer-events: none; }
 .shadow {
   pointer-events: none;

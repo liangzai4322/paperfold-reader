@@ -1,5 +1,5 @@
-import { createPager, normalizeText } from "./pagination.js";
-import { bindPageTurn } from "./page-turn.js?v=4";
+import { createPager, normalizeText } from "./pagination.js?v=2";
+import { bindPageTurn } from "./page-turn.js?v=5";
 import { createBookStorage } from "./storage.js?v=9";
 import { readingText, titleFrom } from "./markdown.js?v=7";
 import { AUTO_DOWNLOAD_BYTES, createCloudClient, syncLibrary } from "./cloud.js?v=9";
@@ -67,7 +67,8 @@ let tapModeChosen = false;
 let appearance = defaultAppearance;
 let appearanceChanged = false;
 let layoutFrame = 0;
-let cancelWarmup = () => {};
+const pageNumber = byId("page-number");
+let countFrame = 0;
 let catalog = [];
 let publicCatalog = [];
 let publicDownloads = new Set();
@@ -99,6 +100,8 @@ const turn = bindPageTurn(stage, {
     return page;
   },
   commit: showPage,
+  menuOpen: () => !controls.hidden,
+  exitReader: openEditor,
   tap(x) {
     const center = settingsToggle.getBoundingClientRect();
     if (x < center.left) return tapLeftAction();
@@ -471,17 +474,31 @@ function leaveFullscreen() {
   }
 }
 
-function warmNextPage() {
-  cancelWarmup();
-  const { pager, page } = session;
-  const warm = () => pager.adjacent(page, 1);
-  if ("requestIdleCallback" in window) {
-    const handle = requestIdleCallback(warm, { timeout: 140 });
-    cancelWarmup = () => cancelIdleCallback(handle);
-  } else {
-    const handle = setTimeout(warm, 30);
-    cancelWarmup = () => clearTimeout(handle);
-  }
+function displayPageNumber() {
+  const { page, first, last, book } = session;
+  const current = first.start === 0 ? page.index - first.index + 1 : "…";
+  const total = first.start === 0 && last.end === book.text.length ? last.index - first.index + 1 : "…";
+  pageNumber.textContent = current + " / " + total;
+}
+
+// Count the very same pages used for turning, starting at the saved reading anchor.
+// Yield between small batches so even a long book opens on its first frame.
+function countPages() {
+  const { pager, book } = session;
+  const deadline = performance.now() + 6;
+  do {
+    if (session.first.start > 0) {
+      session.first = pager.adjacent(session.first, -1);
+    } else if (session.last.end < book.text.length) {
+      session.last = pager.adjacent(session.last, 1);
+    } else {
+      countFrame = 0;
+      displayPageNumber();
+      return;
+    }
+  } while (performance.now() < deadline);
+  displayPageNumber();
+  countFrame = requestAnimationFrame(countPages);
 }
 
 function displayProgress(tenths) {
@@ -548,7 +565,7 @@ function showPage(page, trackProgress = true) {
     saved = { book, position };
     if (shouldSave) storage.savePosition(book.id, position).then(() => scheduleSync()).catch(storageFailed);
   }
-  warmNextPage();
+  displayPageNumber();
 }
 
 function fitsOnPage(text, start, end) {
@@ -563,12 +580,17 @@ function reflow(anchor, { force = false, trackProgress = false } = {}) {
   if (!width || !height) return;
   const layout = [width, height, appearance.fontIndex, appearance.typeface].join("/");
   if (session.layout === layout && !force) return;
-  cancelWarmup();
+  cancelAnimationFrame(countFrame);
   turn.clear();
   const { text } = session.book;
   session.layout = layout;
   session.pager = createPager(text, (start, end) => fitsOnPage(text, start, end));
-  showPage(session.pager.at(anchor), trackProgress);
+  const page = session.pager.at(anchor);
+  page.index = 0;
+  session.first = page;
+  session.last = page;
+  showPage(page, trackProgress);
+  countFrame = requestAnimationFrame(countPages);
 }
 
 function scheduleReflow() {
@@ -634,7 +656,7 @@ function openReader({ book, position = defaultPosition }, persist = true, render
 
 function openEditor() {
   turn.clear();
-  cancelWarmup();
+  cancelAnimationFrame(countFrame);
   leaveFullscreen();
   session = undefined;
   pageText.textContent = "";
@@ -658,7 +680,13 @@ function changeFont(direction) {
 
 function seek(tenths) {
   if (!session?.page) return;
-  const offset = Math.floor(session.book.text.length * tenths / 1000);
+  const { first, last, book } = session;
+  if ((tenths === 0 && first.start === 0) || (tenths === 1000 && last.end === book.text.length)) {
+    turn.clear();
+    showPage(tenths === 0 ? first : last);
+    return;
+  }
+  const offset = Math.floor(book.text.length * tenths / 1000);
   reflow(offset, { force: true, trackProgress: true });
 }
 

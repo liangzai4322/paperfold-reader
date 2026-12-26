@@ -48,7 +48,7 @@ function polygon(points) {
   return "polygon(" + points.map(({ x, y }) => x.toFixed(1) + "px " + y.toFixed(1) + "px").join(",") + ")";
 }
 
-export function bindPageTurn(stage, { front, reverse, shadow, text, preview, commit, tap }) {
+export function bindPageTurn(stage, { front, reverse, shadow, text, preview, commit, tap, menuOpen, exitReader }) {
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const dragThreshold = 9;
   const holdThreshold = 400;
@@ -147,7 +147,7 @@ export function bindPageTurn(stage, { front, reverse, shadow, text, preview, com
     pointer = {
       id: event.pointerId, box, x: event.clientX, y: event.clientY,
       downAt: performance.now(), direction: 0,
-      onText: text.contains(event.target),
+      onText: text.contains(event.target), menu: menuOpen(),
     };
   }
 
@@ -156,9 +156,16 @@ export function bindPageTurn(stage, { front, reverse, shadow, text, preview, com
     const dx = event.clientX - pointer.x;
     const dy = event.clientY - pointer.y;
     if (Math.hypot(dx, dy) >= dragThreshold) suppressClick = true;
+    if (pointer.exiting) return;
     const { box } = pointer;
     if (!pointer.direction) {
       if (Math.abs(dx) < dragThreshold || Math.abs(dx) < Math.abs(dy) * 0.85) return;
+      if (pointer.menu && dx < 0) {
+        if (hasTextSelection() || performance.now() - pointer.downAt >= holdThreshold) return;
+        pointer.exiting = true;
+        stage.setPointerCapture(event.pointerId);
+        return;
+      }
       if (pointer.onText && (event.pointerType === "mouse" || hasTextSelection()
           || performance.now() - pointer.downAt >= holdThreshold)) return;
       const direction = dx < 0 ? 1 : -1;
@@ -191,6 +198,12 @@ export function bindPageTurn(stage, { front, reverse, shadow, text, preview, com
     if (cancelled || held >= holdThreshold
         || Math.hypot(gesture.x - event.clientX, gesture.y - event.clientY) >= dragThreshold) {
       suppressClick = true;
+    }
+    if (gesture.exiting) {
+      const distance = gesture.x - event.clientX;
+      if (!cancelled && distance >= 40 && distance > Math.abs(event.clientY - gesture.y)
+          && menuOpen() && !hasTextSelection()) exitReader();
+      return;
     }
     if (!gesture.direction) return;
     const travelled = (gesture.x - event.clientX) * gesture.direction;
