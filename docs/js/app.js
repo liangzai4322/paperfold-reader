@@ -1,6 +1,6 @@
 import { createPager, normalizeText } from "./pagination.js";
 import { bindPageTurn } from "./page-turn.js?v=4";
-import { createBookStorage } from "./storage.js?v=8";
+import { createBookStorage } from "./storage.js?v=9";
 import { readingText, titleFrom } from "./markdown.js?v=7";
 import { AUTO_DOWNLOAD_BYTES, createCloudClient, syncLibrary } from "./cloud.js?v=9";
 
@@ -71,6 +71,7 @@ let cancelWarmup = () => {};
 let catalog = [];
 let publicCatalog = [];
 let publicDownloads = new Set();
+const visitorPositions = new Map();
 let publicRequest = 0;
 let showingArchive = false;
 let openActionsBook;
@@ -165,11 +166,12 @@ function bookRow(book) {
   name.textContent = book.title;
   const progress = document.createElement("span");
   progress.className = "book-progress";
-  if (book.pendingPublication && cloud) progress.textContent = "待公开";
-  else if (book.pendingUpload && cloud) progress.textContent = "待同步";
-  else if (!book.cached && book.bytes > AUTO_DOWNLOAD_BYTES) progress.textContent = "下载并阅读";
-  else if (book.offset) progress.textContent = "读过";
-  open.append(name, progress);
+  open.append(name);
+  if (book.offset > 0 && book.textLength > 0) {
+    const percent = Math.round(100 * book.offset / book.textLength);
+    progress.textContent = book.offset >= book.textLength ? "读完" : Math.max(1, Math.min(99, percent)) + "%";
+    open.append(progress);
+  }
   face.append(open);
 
   const actions = shelfActions(book);
@@ -215,7 +217,7 @@ function renderShelf() {
   }
   if (visitor) {
     for (const book of publicCatalog) {
-      books.set(book.id, { ...book, cached: publicDownloads.has(book.id), visitorEntry: true });
+      books.set(book.id, { ...book, ...visitorPositions.get(book.id), visitorEntry: true });
     }
   }
   const focused = document.activeElement;
@@ -386,7 +388,8 @@ async function readBook(id) {
     if (published) {
       const body = await storage.getPublicBody(id);
       const source = body ?? (await downloadBook(publicClient, id, true)).text;
-      openReader({ book: { ...published, source } }, false);
+      openReader({ book: { ...published, source }, position: visitorPositions.get(id) }, false);
+      session.visitor = true;
       return;
     }
     const client = cloud && createCloudClient(cloud);
@@ -520,6 +523,7 @@ function tapLeftAction() {
 
 function showPage(page, trackProgress = true) {
   const { book, persist } = session;
+  const opening = !session.page;
   session.page = page;
   pageText.textContent = book.text.slice(page.start, page.end);
   const last = page.end === book.text.length;
@@ -531,10 +535,18 @@ function showPage(page, trackProgress = true) {
   progress.value = String(tenths);
   displayProgress(tenths);
   stage.setAttribute("aria-busy", "false");
+  // The pager understands an end-of-text anchor, including on other devices.
+  const position = { offset: last ? book.text.length : page.start,
+    textLength: book.text.length, fontIndex: appearance.fontIndex };
+  const shouldSave = trackProgress || (opening && last && session.initialOffset !== position.offset);
+  if (session.visitor && shouldSave) {
+    const record = { id: book.id, ...position };
+    visitorPositions.set(book.id, record);
+    storage.saveVisitorPosition(record).catch(storageFailed);
+  }
   if (persist) {
-    const position = { offset: page.start, fontIndex: appearance.fontIndex };
     saved = { book, position };
-    if (trackProgress) storage.savePosition(book.id, position).then(() => scheduleSync()).catch(storageFailed);
+    if (shouldSave) storage.savePosition(book.id, position).then(() => scheduleSync()).catch(storageFailed);
   }
   warmNextPage();
 }
@@ -693,7 +705,7 @@ byId("edit").addEventListener("submit", async (event) => {
     await boot.catch(() => {});
     const id = globalThis.crypto?.randomUUID?.() ?? Date.now() + "-" + Math.random();
     const rendered = readingText(text, format);
-    const book = { id, source: rendered.source, format: rendered.format,
+    const book = { id, source: rendered.source, format: rendered.format, textLength: rendered.text.length,
       title: titleFrom(rendered.text), createdAt: Date.now() };
     const position = { offset: 0, fontIndex: appearance.fontIndex };
     try {
@@ -958,6 +970,9 @@ boot.then(async ([record, storedAppearance, connection, mode]) => {
     resume.hidden = false;
   }
   if (connection?.url && connection?.token) cloud = connection;
+  if (publicClient && !cloud) {
+    for (const [id, position] of await storage.listVisitorPositions()) visitorPositions.set(id, position);
+  }
   await refreshShelf();
   if (publicClient && !field.value && !entry.hidden) setShelfVisible(true);
   refreshCloud();

@@ -1,3 +1,5 @@
+import { readingText } from "./markdown.js?v=7";
+
 const storeName = "reading";
 const lastBookKey = "last-book-id";
 const shelfPrefix = "shelf/";
@@ -24,7 +26,7 @@ function catalogRecord(book, position, pendingUpload, pendingPublication) {
   return {
     id: book.id, title: book.title, format: book.format,
     bytes: new TextEncoder().encode(book.source).length,
-    createdAt: book.createdAt,
+    createdAt: book.createdAt, textLength: book.textLength,
     offset: position.offset || 0, fontIndex: position.fontIndex, progressAt: position.progressAt || 0,
     cached: true, pendingUpload, pendingPublication, pendingProgress: Boolean(position.progressAt),
   };
@@ -109,7 +111,7 @@ export function createBookStorage(indexedDB) {
     const useRemote = matchesOrNewer(remote, local);
     store.put({
       id: remote.id, title: remote.title, format: remote.format, bytes: remote.bytes,
-      createdAt: remote.createdAt,
+      createdAt: remote.createdAt, textLength: local?.textLength,
       offset: useRemote ? remote.offset : local.offset, fontIndex: local?.fontIndex,
       progressAt: useRemote ? remote.progressAt : local.progressAt,
       cached, pendingUpload: false, pendingProgress: !useRemote && local.pendingProgress,
@@ -125,12 +127,33 @@ export function createBookStorage(indexedDB) {
     },
     getBook,
     rememberBook(id) { return put(lastBookKey, id); },
-    listBooks() {
-      return transact("readonly", (store, finish) => {
+    async listBooks() {
+      const books = await transact("readonly", (store, finish) => {
         const entries = store.getAll(IDBKeyRange.bound(shelfPrefix, shelfPrefix + "\uffff"));
         entries.onsuccess = () => finish(entries.result.sort((a, b) => b.createdAt - a.createdAt));
       });
+      // Older records only have a byte count. Derive the rendered length once.
+      for (const book of books) {
+        if (!book.cached || !book.offset || book.textLength) continue;
+        const source = await get(textKey(book.id));
+        if (typeof source !== "string") continue;
+        book.textLength = readingText(source, book.format).text.length;
+        await transact("readwrite", (store) => {
+          const request = store.get(shelfKey(book.id));
+          request.onsuccess = () => {
+            if (request.result) store.put({ ...request.result, textLength: book.textLength }, shelfKey(book.id));
+          };
+        });
+      }
+      return books;
     },
+    listVisitorPositions() {
+      return transact("readonly", (store, finish) => {
+        const entries = store.getAll(IDBKeyRange.bound("visitor/", "visitor/\uffff"));
+        entries.onsuccess = () => finish(new Map(entries.result.map((item) => [item.id, item])));
+      });
+    },
+    saveVisitorPosition(position) { return put("visitor/" + position.id, position); },
     saveBook(book, position, publish) {
       return transact("readwrite", (store) => storeBook(store, book, position, publish));
     },
@@ -159,7 +182,7 @@ export function createBookStorage(indexedDB) {
         request.onsuccess = () => {
           const record = request.result;
           if (!record || record.offset === position.offset) return;
-          store.put({ ...record, offset: position.offset, fontIndex: position.fontIndex,
+          store.put({ ...record, textLength: position.textLength, offset: position.offset, fontIndex: position.fontIndex,
             progressAt: Math.max(Date.now(), record.progressAt + 1), pendingProgress: true }, shelfKey(id));
         };
       });
